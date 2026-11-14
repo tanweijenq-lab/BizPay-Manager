@@ -42,7 +42,14 @@ private val Blue = Color(0xFF2463C7)
 private val Green = Color(0xFF079669)
 private val Red = Color(0xFFE5484D)
 private val Bg = Color(0xFFF4F7FC)
-private val channels = listOf("TOUCH & GO", "BIGPAY", "MAYBANK", "TANTHAI", "TRIP")
+private val channels = listOf(
+    "TOUCH & GO",
+    "BIGPAY",
+    "MAYBANK",
+    "TANTHAI",
+    "TRIP",
+    "OTHERS"
+)
 
 data class Tx(
     val id: Long,
