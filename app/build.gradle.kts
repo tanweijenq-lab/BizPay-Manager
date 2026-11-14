@@ -6,6 +6,10 @@ plugins {
 }
 
 android {
+compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
     namespace = "com.bizpay.manager"
     compileSdk = 35
 
@@ -22,7 +26,9 @@ android {
     }
 }
 
-dependencies {
+dependencies {kotlin {
+    jvmToolchain(17)
+}
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.compose.ui:ui")
