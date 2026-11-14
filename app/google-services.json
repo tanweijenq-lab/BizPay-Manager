@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1056532664292",
+    "project_id": "bizpay-manager",
+    "storage_bucket": "bizpay-manager.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1056532664292:android:d679c4d4d7dc5815cdc1f1",
+        "android_client_info": {
+          "package_name": "com.bizpay.manager"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBz2dhD6mJzQcRMjir7kPQb7xVnlgXhpxU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
