@@ -1,0 +1,36 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+    function userProfile() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+    function isOwner() {
+      return signedIn() && userProfile().role == 'owner' && userProfile().active == true;
+    }
+    function isActiveStaff() {
+      return signedIn() && userProfile().role == 'staff' && userProfile().active == true;
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid || isOwner();
+      // Create the five user profiles manually in Firebase Console.
+      allow write: if false;
+    }
+
+    match /transactions/{transactionId} {
+      allow read: if isOwner() || isActiveStaff();
+      allow create: if (isOwner() || isActiveStaff())
+        && request.resource.data.type in ['IN', 'OUT']
+        && request.resource.data.channel in ['TOUCH & GO', 'BIGPAY', 'MAYBANK', 'TANTHAI', 'TRIP']
+        && request.resource.data.amountCents is int
+        && request.resource.data.amountCents > 0
+        && request.resource.data.date is string
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.deleted == false;
+      allow update, delete: if isOwner();
+    }
+  }
+}
