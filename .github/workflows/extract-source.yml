@@ -1,0 +1,41 @@
+
+name: Extract BizPay Source
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Extract ZIP
+        run: |
+          mkdir extracted
+          unzip -q BizPay-Manager-main.zip -d extracted
+
+          PROJECT_FILE=$(find extracted -type f \( -name settings.gradle.kts -o -name settings.gradle \) | head -n 1)
+
+          if [ -z "$PROJECT_FILE" ]; then
+            echo "Android project not found"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$PROJECT_FILE")
+          cp -a "$PROJECT_DIR"/. .
+
+      - name: Commit extracted source
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "Extract BizPay Manager source"
+            git push
+          fi
