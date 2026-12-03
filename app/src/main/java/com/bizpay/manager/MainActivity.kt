@@ -201,48 +201,59 @@ fun BizPayApp(context: Context, isViewer: Boolean) {
         familyCode = code
     }
 
-    fun createFamily() {
-        if (isViewer) return
-        if (uid.isBlank()) {
-            syncStatus = "Please wait for Firebase login"
-            return
-        }
+    
+fun createFamily() {
+    if (isViewer) return
+    if (uid.isBlank()) {
+        syncStatus = "Please wait for Firebase login"
+        return
+    }
+
+    syncStatus = "Creating pairing code…"
+
+    fun createAttempt(attempt: Int) {
         val code = (100000 + SecureRandom().nextInt(900000)).toString()
         val familyRef = db.collection("families").document(code)
-        syncStatus = "Creating pairing code…"
-        familyRef.get()
-            .addOnSuccessListener { existing ->
-                if (existing.exists()) {
-                    syncStatus = "Code collision. Please tap Create Code again."
+
+        // 不先读取随机配对码，直接尝试建立
+        familyRef.set(mapOf("ownerUid" to uid, "viewerUid" to null))
+            .addOnSuccessListener {
+                val batch = db.batch()
+
+                records.forEach { tx ->
+                    batch.set(
+                        familyRef.collection("transactions")
+                            .document(tx.id.toString()),
+                        txToMap(tx)
+                    )
+                }
+
+                if (records.isEmpty()) {
+                    persistPairing(code)
+                    syncStatus = "Pairing code created"
                 } else {
-                    familyRef.set(mapOf("ownerUid" to uid, "viewerUid" to null))
+                    batch.commit()
                         .addOnSuccessListener {
-                            val batch = db.batch()
-                            records.forEach { tx ->
-                                batch.set(
-                                    familyRef.collection("transactions")
-                                        .document(tx.id.toString()),
-                                    txToMap(tx)
-                                )
-                            }
-                            batch.commit()
-                                .addOnSuccessListener {
-                                    persistPairing(code)
-                                    syncStatus = "Pairing code created"
-                                }
-                                .addOnFailureListener {
-                                    syncStatus = "Created code, but upload failed: ${it.localizedMessage}"
-                                }
+                            persistPairing(code)
+                            syncStatus = "Pairing code created"
                         }
                         .addOnFailureListener {
-                            syncStatus = "Create failed: ${it.localizedMessage}"
+                            syncStatus = "Created code, but upload failed: ${it.localizedMessage}"
                         }
                 }
             }
-            .addOnFailureListener {
-                syncStatus = "Cannot check code: ${it.localizedMessage}"
+            .addOnFailureListener { error ->
+                if (attempt < 5) {
+                    createAttempt(attempt + 1)
+                } else {
+                    syncStatus = "Create failed: ${error.localizedMessage ?: "Permission denied"}"
+                }
             }
     }
+
+    createAttempt(1)
+}
+
 
     fun joinFamily(codeInput: String) {
         if (!isViewer) return
