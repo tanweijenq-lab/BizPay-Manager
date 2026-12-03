@@ -18,7 +18,7 @@ jobs:
       - name: Extract ZIP
         run: |
           mkdir extracted
-          unzip -q BizPay-Manager-main.zip -d extracted
+          unzip -q BizPay-Manager-2.0-Cloud-Stage2.zip -d extracted
 
           PROJECT_FILE=$(find extracted -type f \( -name settings.gradle.kts -o -name settings.gradle \) | head -n 1)
 
