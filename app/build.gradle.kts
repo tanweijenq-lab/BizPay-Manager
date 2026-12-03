@@ -20,7 +20,7 @@ android {
     flavorDimensions += "edition"
 
     productFlavors {
-        create("main") {
+        create("manager") {
             dimension = "edition"
             applicationId = "com.bizpay.manager"
             buildConfigField("boolean", "IS_VIEWER", "false")
