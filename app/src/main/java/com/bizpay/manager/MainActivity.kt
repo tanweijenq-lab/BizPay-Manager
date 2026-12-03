@@ -787,54 +787,234 @@ private fun SettingsScreen(
     familyCode: String,
     syncStatus: String,
     onCreateCode: () -> Unit,
-    onJoin: (String) -> Unit
+    onJoin: (String) -> Unit,
+    onDisconnect: () -> Unit,
+    onReleaseViewer: () -> Unit,
+    onResetCode: () -> Unit
 ) {
     var inputCode by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxSize().padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Settings", color = Navy, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Card(shape = RoundedCornerShape(14.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White)) {
-            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (isViewer) "BizPay Viewer" else "BizPay Manager",
-                    color = Navy, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                Text(if (isViewer) "View-only edition" else "Main management edition",
-                    color = Color.Gray)
-                Text("Sync status: $syncStatus", color = Blue, fontSize = 12.sp)
+    var showDisconnectConfirm by remember { mutableStateOf(false) }
+    var showReleaseConfirm by remember { mutableStateOf(false) }
+    var showResetConfirm by remember { mutableStateOf(false) }
+
+    Column(
+        Modifier.fillMaxSize().padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            "Settings",
+            color = Navy,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold
+        )
+
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White)
+        ) {
+            Column(
+                Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    if (isViewer) "BizPay Viewer" else "BizPay Manager",
+                    color = Navy,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+                Text(
+                    if (isViewer) "View-only edition"
+                    else "Main management edition",
+                    color = Color.Gray
+                )
+                Text(
+                    "Sync status: $syncStatus",
+                    color = Blue,
+                    fontSize = 12.sp
+                )
             }
         }
+
         if (isViewer) {
-            Text("Connect to your Manager", color = Navy, fontWeight = FontWeight.Bold)
-            OutlinedTextField(
-                value = inputCode, onValueChange = { inputCode = it.filter(Char::isDigit).take(6) },
-                label = { Text("Enter 6-digit pairing code") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true, modifier = Modifier.fillMaxWidth()
+            Text(
+                "Connect to your Manager",
+                color = Navy,
+                fontWeight = FontWeight.Bold
             )
-            Button(onClick = { onJoin(inputCode) }, modifier = Modifier.fillMaxWidth()) {
+
+            OutlinedTextField(
+                value = inputCode,
+                onValueChange = {
+                    inputCode = it.filter(Char::isDigit).take(6)
+                },
+                label = { Text("Enter 6-digit pairing code") },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number
+                ),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Button(
+                onClick = { onJoin(inputCode) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Text("Connect")
             }
-            if (familyCode.isNotBlank()) Text("Connected code: $familyCode", color = Green)
-            Text("Viewer can view records only. Editing and deleting are disabled.",
-                color = Color.Gray, fontSize = 13.sp)
+
+            if (familyCode.isNotBlank()) {
+                Text(
+                    "Connected code: $familyCode",
+                    color = Green,
+                    fontWeight = FontWeight.Bold
+                )
+
+                OutlinedButton(
+                    onClick = { showDisconnectConfirm = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Disconnect Manager", color = Red)
+                }
+            } else {
+                Text(
+                    "Not connected to any Manager",
+                    color = Color.Gray
+                )
+            }
+
+            Text(
+                "Viewer can view records only. Editing and deleting are disabled.",
+                color = Color.Gray,
+                fontSize = 13.sp
+            )
         } else {
-            Text("Connect your Viewer phone", color = Navy, fontWeight = FontWeight.Bold)
+            Text(
+                "Connect your Viewer phone",
+                color = Navy,
+                fontWeight = FontWeight.Bold
+            )
+
             if (familyCode.isBlank()) {
-                Button(onClick = onCreateCode, modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = onCreateCode,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Text("Create 6-digit Pairing Code")
                 }
             } else {
                 Text("Your pairing code", color = Color.Gray)
-                Text(familyCode, color = Blue, fontSize = 34.sp, fontWeight = FontWeight.Bold)
-                Text("Enter this code in BizPay Viewer on the other phone.",
-                    color = Color.Gray, fontSize = 13.sp)
+
+                Text(
+                    familyCode,
+                    color = Blue,
+                    fontSize = 34.sp,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Text(
+                    "Enter this code in BizPay Viewer on the other phone.",
+                    color = Color.Gray,
+                    fontSize = 13.sp
+                )
+
+                OutlinedButton(
+                    onClick = { showReleaseConfirm = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Release Viewer")
+                }
+
+                Button(
+                    onClick = { showResetConfirm = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Reset Pairing Code")
+                }
             }
-            Text("Manager can add, edit and delete transactions.",
-                color = Color.Gray, fontSize = 13.sp)
+
+            Text(
+                "Manager can add, edit and delete transactions.",
+                color = Color.Gray,
+                fontSize = 13.sp
+            )
         }
     }
-}
 
+    if (showDisconnectConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDisconnectConfirm = false },
+            title = { Text("Disconnect Manager?") },
+            text = {
+                Text("This Viewer will disconnect from the current Manager. Saved records on this phone will remain.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDisconnectConfirm = false
+                    onDisconnect()
+                }) {
+                    Text("Disconnect", color = Red)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showDisconnectConfirm = false
+                }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showReleaseConfirm) {
+        AlertDialog(
+            onDismissRequest = { showReleaseConfirm = false },
+            title = { Text("Release Viewer?") },
+            text = {
+                Text("The current Viewer will be disconnected. The pairing code stays the same and can be used again.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showReleaseConfirm = false
+                    onReleaseViewer()
+                }) {
+                    Text("Release", color = Red)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showReleaseConfirm = false
+                }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showResetConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetConfirm = false },
+            title = { Text("Reset Pairing Code?") },
+            text = {
+                Text("A new code will be created. Transactions will be copied to the new code, and the old code will be disabled.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showResetConfirm = false
+                    onResetCode()
+                }) {
+                    Text("Reset", color = Red)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showResetConfirm = false
+                }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+}
 @Composable
 private fun EmptyState(text: String) {
     Box(Modifier.fillMaxWidth().padding(30.dp), contentAlignment = Alignment.Center) {
