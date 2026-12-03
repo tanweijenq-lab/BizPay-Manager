@@ -1,3 +1,4 @@
+
 name: Build BizPay Manager and Viewer
 
 on:
@@ -6,6 +7,9 @@ on:
     branches:
       - main
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -13,6 +17,19 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Extract launcher icons
+        run: |
+          unzip -o BizPay-Launcher-Icons.zip -d .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/src/main/AndroidManifest.xml app/src/manager/res app/src/viewer/res
+          if ! git diff --cached --quiet; then
+            git commit -m "Add Manager and Viewer launcher icons"
+            git push
+          fi
 
       - name: Set up Java
         uses: actions/setup-java@v4
