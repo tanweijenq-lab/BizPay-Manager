@@ -201,62 +201,59 @@ fun BizPayApp(context: Context, isViewer: Boolean) {
         familyCode = code
     }
 
-    
-fun createFamily() {
-    if (isViewer) return
-    if (uid.isBlank()) {
-        syncStatus = "Please wait for Firebase login"
-        return
-    }
+    // Manager：建立新配对码
+    fun createFamily() {
+        if (isViewer) return
+        if (uid.isBlank()) {
+            syncStatus = "Please wait for Firebase login"
+            return
+        }
 
-    syncStatus = "Creating pairing code…"
+        syncStatus = "Creating pairing code…"
 
-    fun createAttempt(attempt: Int) {
-        val code = (100000 + SecureRandom().nextInt(900000)).toString()
-        val familyRef = db.collection("families").document(code)
+        fun attempt(number: Int) {
+            val code = (100000 + SecureRandom().nextInt(900000)).toString()
+            val ref = db.collection("families").document(code)
 
-        // 不先读取随机配对码，直接尝试建立
-        familyRef.set(mapOf("ownerUid" to uid, "viewerUid" to null))
-            .addOnSuccessListener {
+            ref.set(
+                mapOf(
+                    "ownerUid" to uid,
+                    "viewerUid" to null,
+                    "active" to true
+                )
+            ).addOnSuccessListener {
                 val batch = db.batch()
-
                 records.forEach { tx ->
                     batch.set(
-                        familyRef.collection("transactions")
-                            .document(tx.id.toString()),
+                        ref.collection("transactions").document(tx.id.toString()),
                         txToMap(tx)
                     )
                 }
 
-                if (records.isEmpty()) {
-                    persistPairing(code)
-                    syncStatus = "Pairing code created"
+                batch.commit()
+                    .addOnSuccessListener {
+                        persistPairing(code)
+                        syncStatus = "Pairing code created"
+                    }
+                    .addOnFailureListener {
+                        syncStatus = "Upload failed: ${it.localizedMessage}"
+                    }
+            }.addOnFailureListener { error ->
+                if (number < 5) {
+                    attempt(number + 1)
                 } else {
-                    batch.commit()
-                        .addOnSuccessListener {
-                            persistPairing(code)
-                            syncStatus = "Pairing code created"
-                        }
-                        .addOnFailureListener {
-                            syncStatus = "Created code, but upload failed: ${it.localizedMessage}"
-                        }
+                    syncStatus = "Create failed: ${error.localizedMessage}"
                 }
             }
-            .addOnFailureListener { error ->
-                if (attempt < 5) {
-                    createAttempt(attempt + 1)
-                } else {
-                    syncStatus = "Create failed: ${error.localizedMessage ?: "Permission denied"}"
-                }
-            }
+        }
+
+        attempt(1)
     }
 
-    createAttempt(1)
-}
-
-
+    // Viewer：连接 Manager
     fun joinFamily(codeInput: String) {
         if (!isViewer) return
+
         val code = codeInput.trim()
         if (uid.isBlank()) {
             syncStatus = "Please wait for Firebase login"
@@ -266,7 +263,13 @@ fun createFamily() {
             syncStatus = "Please enter the 6-digit code"
             return
         }
+        if (code == familyCode) {
+            syncStatus = "Already connected to this Manager"
+            return
+        }
+
         syncStatus = "Connecting…"
+
         db.collection("families").document(code)
             .update("viewerUid", uid)
             .addOnSuccessListener {
@@ -278,7 +281,111 @@ fun createFamily() {
             }
     }
 
-    fun update(list: List<Tx>) {
+    // Viewer：断开当前 Manager
+    fun disconnectViewer() {
+        if (!isViewer || familyCode.isBlank()) return
+
+        val oldCode = familyCode
+        syncStatus = "Disconnecting…"
+
+        db.collection("families").document(oldCode)
+            .update("viewerUid", null)
+            .addOnSuccessListener {
+                persistPairing("")
+                syncStatus = "Disconnected. Your saved records remain on this phone."
+            }
+            .addOnFailureListener {
+                syncStatus = "Disconnect failed: ${it.localizedMessage}"
+            }
+    }
+
+    // Manager：释放 Viewer
+    fun releaseViewer() {
+        if (isViewer || familyCode.isBlank()) return
+
+        syncStatus = "Releasing Viewer…"
+
+        db.collection("families").document(familyCode)
+            .update("viewerUid", null)
+            .addOnSuccessListener {
+                syncStatus = "Viewer released"
+            }
+            .addOnFailureListener {
+                syncStatus = "Release failed: ${it.localizedMessage}"
+            }
+    }
+
+    // Manager：更换配对码，复制交易记录后停用旧码
+    fun resetPairingCode() {
+        if (isViewer) return
+
+        if (familyCode.isBlank()) {
+            createFamily()
+            return
+        }
+
+        if (uid.isBlank()) {
+            syncStatus = "Please wait for Firebase login"
+            return
+        }
+
+        val oldCode = familyCode
+        val oldRef = db.collection("families").document(oldCode)
+
+        syncStatus = "Creating a new pairing code…"
+
+        fun attempt(number: Int) {
+            val newCode =
+                (100000 + SecureRandom().nextInt(900000)).toString()
+            val newRef = db.collection("families").document(newCode)
+
+            newRef.set(
+                mapOf(
+                    "ownerUid" to uid,
+                    "viewerUid" to null,
+                    "active" to true
+                )
+            ).addOnSuccessListener {
+                val batch = db.batch()
+
+                records.forEach { tx ->
+                    batch.set(
+                        newRef.collection("transactions")
+                            .document(tx.id.toString()),
+                        txToMap(tx)
+                    )
+                }
+
+                batch.commit()
+                    .addOnSuccessListener {
+                        oldRef.update(
+                            mapOf(
+                                "viewerUid" to null,
+                                "active" to false
+                            )
+                        ).addOnSuccessListener {
+                            persistPairing(newCode)
+                            syncStatus = "Pairing code reset. All records were preserved."
+                        }.addOnFailureListener {
+                            // 新码已建立且记录已复制，仍切换到新码
+                            persistPairing(newCode)
+                            syncStatus = "New code created, but old code could not be disabled. Please check Rules."
+                        }
+                    }
+                    .addOnFailureListener {
+                        syncStatus = "Copy failed. Old pairing code remains unchanged."
+                    }
+            }.addOnFailureListener { error ->
+                if (number < 5) {
+                    attempt(number + 1)
+                } else {
+                    syncStatus = "Reset failed: ${error.localizedMessage}"
+                }
+            }
+        }
+
+        attempt(1)
+    }
         if (isViewer) return
         val oldRecords = records
         val newRecords = list.sortedByDescending { it.date }
