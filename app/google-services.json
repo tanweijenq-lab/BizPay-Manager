@@ -23,6 +23,44 @@
           "other_platform_oauth_client": []
         }
       }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1056532664292:android:7397bffb2c472f7ecdc1f1",
+        "android_client_info": {
+          "package_name": "com.bizpay.manager.viewer"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBz2dhD6mJzQcRMjir7kPQb7xVnlgXhpxU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1056532664292:android:bc3d6939c8f12010cdc1f1",
+        "android_client_info": {
+          "package_name": "com.bizpay.manager.viewer2"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBz2dhD6mJzQcRMjir7kPQb7xVnlgXhpxU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
     }
   ],
   "configuration_version": "1"
