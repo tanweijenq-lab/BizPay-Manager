@@ -1,5 +1,5 @@
 
-name: Build Android APK
+name: Build BizPay Manager and Viewer
 
 on:
   workflow_dispatch:
@@ -26,11 +26,19 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build APK
-        run: gradle assembleDebug
+      - name: Build Main and Viewer APKs
+        run: gradle assembleMainDebug assembleViewerDebug
 
-      - name: Upload APK
+      - name: Upload Manager APK
         uses: actions/upload-artifact@v4
         with:
           name: BizPay-Manager-APK
-          path: app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/main/debug/*.apk
+          if-no-files-found: error
+
+      - name: Upload Viewer APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: BizPay-Viewer-APK
+          path: app/build/outputs/apk/viewer/debug/*.apk
+          if-no-files-found: error
