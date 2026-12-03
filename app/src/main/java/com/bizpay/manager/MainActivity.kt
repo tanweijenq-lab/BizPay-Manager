@@ -386,6 +386,8 @@ fun BizPayApp(context: Context, isViewer: Boolean) {
 
         attempt(1)
     }
+
+    fun update(list: List<Tx>) {
         if (isViewer) return
         val oldRecords = records
         val newRecords = list.sortedByDescending { it.date }
