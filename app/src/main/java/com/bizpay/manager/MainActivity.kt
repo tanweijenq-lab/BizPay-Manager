@@ -1,4 +1,3 @@
-
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 
 package com.bizpay.manager
@@ -25,8 +24,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -39,13 +42,8 @@ private val Red = Color(0xFFE5484D)
 private val Bg = Color(0xFFF4F7FC)
 
 private val channels = listOf(
-    "TOUCH & GO",
-    "BIGPAY",
-    "MAYBANK",
-    "TANTHAI",
-    "TRIP",
-    "RHB",
-    "OTHERS"
+    "TOUCH & GO", "BIGPAY", "MAYBANK", "TANTHAI",
+    "TRIP", "RHB", "OTHERS"
 )
 
 data class Tx(
@@ -60,9 +58,7 @@ data class Tx(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent {
-            BizPayApp(this, BuildConfig.IS_VIEWER)
-        }
+        setContent { BizPayApp(this, BuildConfig.IS_VIEWER) }
     }
 }
 
@@ -72,55 +68,80 @@ private fun money(value: Double): String =
 private fun today(): String =
     SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
 
-private fun loadData(context: Context): List<Tx> {
-    return try {
-        val raw = context.getSharedPreferences(
-            "bizpay", Context.MODE_PRIVATE
-        ).getString("records", "[]") ?: "[]"
-
-        val array = JSONArray(raw)
-
-        (0 until array.length()).map {
-            val item = array.getJSONObject(it)
-            Tx(
-                item.getLong("id"),
-                item.getString("type"),
-                item.getString("channel"),
-                item.getString("date"),
-                item.getDouble("amount"),
-                item.optString("note", "")
-            )
-        }
-    } catch (_: Exception) {
-        emptyList()
-    }
+private fun loadData(context: Context): List<Tx> = try {
+    val raw = context.getSharedPreferences("bizpay", Context.MODE_PRIVATE)
+        .getString("records", "[]") ?: "[]"
+    val array = JSONArray(raw)
+    (0 until array.length()).map { i ->
+        val item = array.getJSONObject(i)
+        Tx(
+            item.getLong("id"),
+            item.getString("type"),
+            item.getString("channel"),
+            item.getString("date"),
+            item.getDouble("amount"),
+            item.optString("note", "")
+        )
+    }.sortedByDescending { it.date }
+} catch (_: Exception) {
+    emptyList()
 }
 
 private fun saveData(context: Context, records: List<Tx>) {
     val array = JSONArray()
-
-    records.forEach {
+    records.forEach { tx ->
         array.put(JSONObject().apply {
-            put("id", it.id)
-            put("type", it.type)
-            put("channel", it.channel)
-            put("date", it.date)
-            put("amount", it.amount)
-            put("note", it.note)
+            put("id", tx.id)
+            put("type", tx.type)
+            put("channel", tx.channel)
+            put("date", tx.date)
+            put("amount", tx.amount)
+            put("note", tx.note)
         })
     }
-
-    context.getSharedPreferences(
-        "bizpay", Context.MODE_PRIVATE
-    ).edit().putString("records", array.toString()).apply()
+    context.getSharedPreferences("bizpay", Context.MODE_PRIVATE)
+        .edit().putString("records", array.toString()).apply()
 }
+
+private fun txFromDocument(
+    id: String,
+    data: Map<String, Any>
+): Tx? {
+    val txId = (data["id"] as? Number)?.toLong() ?: id.toLongOrNull() ?: return null
+    val amount = (data["amount"] as? Number)?.toDouble() ?: return null
+    return Tx(
+        txId,
+        data["type"] as? String ?: "IN",
+        data["channel"] as? String ?: "OTHERS",
+        data["date"] as? String ?: "",
+        amount,
+        data["note"] as? String ?: ""
+    )
+}
+
+private fun txToMap(tx: Tx): Map<String, Any> = mapOf(
+    "id" to tx.id,
+    "type" to tx.type,
+    "channel" to tx.channel,
+    "date" to tx.date,
+    "amount" to tx.amount,
+    "note" to tx.note
+)
 
 @Composable
 fun BizPayApp(context: Context, isViewer: Boolean) {
-    var records by remember {
-        mutableStateOf(loadData(context))
-    }
+    val auth = remember { FirebaseAuth.getInstance() }
+    val db = remember { FirebaseFirestore.getInstance() }
 
+    var records by remember { mutableStateOf(loadData(context)) }
+    var uid by remember { mutableStateOf(auth.currentUser?.uid.orEmpty()) }
+    var familyCode by remember {
+        mutableStateOf(
+            context.getSharedPreferences("bizpay", Context.MODE_PRIVATE)
+                .getString("familyCode", "") ?: ""
+        )
+    }
+    var syncStatus by remember { mutableStateOf("Connecting to Firebase…") }
     var tab by remember { mutableIntStateOf(0) }
     var showForm by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Tx?>(null) }
@@ -131,120 +152,205 @@ fun BizPayApp(context: Context, isViewer: Boolean) {
     var startDate by remember { mutableStateOf("") }
     var endDate by remember { mutableStateOf("") }
 
-    fun update(list: List<Tx>) {
-        if (isViewer) return
-        records = list.sortedByDescending { it.date }
-        saveData(context, records)
+    LaunchedEffect(Unit) {
+        val current = auth.currentUser
+        if (current != null) {
+            uid = current.uid
+            syncStatus = "Signed in"
+        } else {
+            auth.signInAnonymously()
+                .addOnSuccessListener {
+                    uid = it.user?.uid.orEmpty()
+                    syncStatus = "Connected"
+                }
+                .addOnFailureListener {
+                    syncStatus = "Login failed: ${it.localizedMessage ?: "Please check internet"}"
+                }
+        }
     }
 
-    val income = records.filter {
-        it.type == "IN"
-    }.sumOf { it.amount }
+    DisposableEffect(uid, familyCode) {
+        var registration: ListenerRegistration? = null
+        if (uid.isNotBlank() && familyCode.isNotBlank()) {
+            registration = db.collection("families")
+                .document(familyCode)
+                .collection("transactions")
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        syncStatus = "Sync error: ${error.localizedMessage ?: "Permission denied"}"
+                    } else if (snapshot != null) {
+                        val cloudRecords = snapshot.documents.mapNotNull {
+                            txFromDocument(it.id, it.data ?: emptyMap())
+                        }.sortedByDescending { it.date }
+                        records = cloudRecords
+                        saveData(context, cloudRecords)
+                        syncStatus = if (snapshot.metadata.isFromCache) {
+                            "Offline · showing saved data"
+                        } else {
+                            "Synced"
+                        }
+                    }
+                }
+        }
+        onDispose { registration?.remove() }
+    }
 
-    val outgoing = records.filter {
-        it.type == "OUT"
-    }.sumOf { it.amount }
+    fun persistPairing(code: String) {
+        context.getSharedPreferences("bizpay", Context.MODE_PRIVATE)
+            .edit().putString("familyCode", code).apply()
+        familyCode = code
+    }
 
+    fun createFamily() {
+        if (isViewer) return
+        if (uid.isBlank()) {
+            syncStatus = "Please wait for Firebase login"
+            return
+        }
+        val code = (100000 + SecureRandom().nextInt(900000)).toString()
+        val familyRef = db.collection("families").document(code)
+        syncStatus = "Creating pairing code…"
+        familyRef.get()
+            .addOnSuccessListener { existing ->
+                if (existing.exists()) {
+                    syncStatus = "Code collision. Please tap Create Code again."
+                } else {
+                    familyRef.set(mapOf("ownerUid" to uid, "viewerUid" to null))
+                        .addOnSuccessListener {
+                            val batch = db.batch()
+                            records.forEach { tx ->
+                                batch.set(
+                                    familyRef.collection("transactions")
+                                        .document(tx.id.toString()),
+                                    txToMap(tx)
+                                )
+                            }
+                            batch.commit()
+                                .addOnSuccessListener {
+                                    persistPairing(code)
+                                    syncStatus = "Pairing code created"
+                                }
+                                .addOnFailureListener {
+                                    syncStatus = "Created code, but upload failed: ${it.localizedMessage}"
+                                }
+                        }
+                        .addOnFailureListener {
+                            syncStatus = "Create failed: ${it.localizedMessage}"
+                        }
+                }
+            }
+            .addOnFailureListener {
+                syncStatus = "Cannot check code: ${it.localizedMessage}"
+            }
+    }
+
+    fun joinFamily(codeInput: String) {
+        if (!isViewer) return
+        val code = codeInput.trim()
+        if (uid.isBlank()) {
+            syncStatus = "Please wait for Firebase login"
+            return
+        }
+        if (!code.matches(Regex("\\d{6}"))) {
+            syncStatus = "Please enter the 6-digit code"
+            return
+        }
+        syncStatus = "Connecting…"
+        db.collection("families").document(code)
+            .update("viewerUid", uid)
+            .addOnSuccessListener {
+                persistPairing(code)
+                syncStatus = "Connected to Manager"
+            }
+            .addOnFailureListener {
+                syncStatus = "Connection failed. Check the code or whether another Viewer is paired."
+            }
+    }
+
+    fun update(list: List<Tx>) {
+        if (isViewer) return
+        val oldRecords = records
+        val newRecords = list.sortedByDescending { it.date }
+        records = newRecords
+        saveData(context, newRecords)
+
+        if (familyCode.isNotBlank() && uid.isNotBlank()) {
+            val collection = db.collection("families").document(familyCode)
+                .collection("transactions")
+            val batch = db.batch()
+            val newIds = newRecords.map { it.id }.toSet()
+            oldRecords.filter { it.id !in newIds }.forEach {
+                batch.delete(collection.document(it.id.toString()))
+            }
+            newRecords.forEach {
+                batch.set(collection.document(it.id.toString()), txToMap(it))
+            }
+            batch.commit()
+                .addOnSuccessListener { syncStatus = "Synced" }
+                .addOnFailureListener {
+                    syncStatus = "Saved on this phone; cloud sync will retry when online"
+                }
+        } else {
+            syncStatus = "Saved on this phone · create a pairing code to sync"
+        }
+    }
+
+    val income = records.filter { it.type == "IN" }.sumOf { it.amount }
+    val outgoing = records.filter { it.type == "OUT" }.sumOf { it.amount }
     val net = income - outgoing
 
     MaterialTheme(
         colorScheme = lightColorScheme(
-            primary = Navy,
-            secondary = Blue,
-            background = Bg,
-            surface = Color.White
+            primary = Navy, secondary = Blue, background = Bg, surface = Color.White
         )
     ) {
         Scaffold(
             containerColor = Bg,
-
             floatingActionButton = {
                 if (!isViewer && (tab == 0 || tab == 1)) {
                     FloatingActionButton(
-                        onClick = {
-                            editing = null
-                            showForm = true
-                        },
+                        onClick = { editing = null; showForm = true },
                         containerColor = Blue,
                         contentColor = Color.White
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = "Add")
-                    }
+                    ) { Icon(Icons.Default.Add, contentDescription = "Add") }
                 }
             },
-
             bottomBar = {
                 NavigationBar(containerColor = Color.White) {
-                    val names = listOf(
-                        "Home", "Transactions", "Reports", "Settings"
-                    )
-
+                    val names = listOf("Home", "Transactions", "Reports", "Settings")
                     val icons = listOf(
-                        Icons.Default.Home,
-                        Icons.Default.ReceiptLong,
-                        Icons.Default.BarChart,
-                        Icons.Default.Settings
+                        Icons.Default.Home, Icons.Default.ReceiptLong,
+                        Icons.Default.BarChart, Icons.Default.Settings
                     )
-
                     names.forEachIndexed { index, name ->
                         NavigationBarItem(
                             selected = tab == index,
                             onClick = { tab = index },
-                            icon = {
-                                Icon(icons[index], contentDescription = name)
-                            },
-                            label = {
-                                Text(name, fontSize = 10.sp)
-                            }
+                            icon = { Icon(icons[index], contentDescription = name) },
+                            label = { Text(name, fontSize = 10.sp) }
                         )
                     }
                 }
             }
         ) { padding ->
-
-            Column(
-                Modifier.fillMaxSize().padding(padding)
-            ) {
-                Header(isViewer)
-
+            Column(Modifier.fillMaxSize().padding(padding)) {
+                Header(isViewer, syncStatus)
                 when (tab) {
-                    0 -> HomeScreen(
-                        records,
-                        income,
-                        outgoing,
-                        net
-                    ) {
-                        tab = 1
-                    }
-
+                    0 -> HomeScreen(records, income, outgoing, net) { tab = 1 }
                     1 -> TransactionsScreen(
-                        records = records,
-                        channel = channel,
-                        start = startDate,
-                        end = endDate,
-                        isViewer = isViewer,
-                        onChannel = { channel = it },
-                        onStart = { startDate = it },
-                        onEnd = { endDate = it },
-                        onEdit = {
-                            if (!isViewer) {
-                                editing = it
-                                showForm = true
-                            }
-                        },
-                        onDelete = {
-                            if (!isViewer) deleting = it
-                        }
+                        records, channel, startDate, endDate, isViewer,
+                        { channel = it }, { startDate = it }, { endDate = it },
+                        { if (!isViewer) { editing = it; showForm = true } },
+                        { if (!isViewer) deleting = it }
                     )
-
-                    2 -> ReportsScreen(
-                        records,
-                        period
-                    ) {
-                        period = it
-                    }
-
-                    3 -> SettingsScreen(isViewer)
+                    2 -> ReportsScreen(records, period) { period = it }
+                    3 -> SettingsScreen(
+                        isViewer = isViewer,
+                        familyCode = familyCode,
+                        syncStatus = syncStatus,
+                        onCreateCode = { createFamily() },
+                        onJoin = { joinFamily(it) }
+                    )
                 }
             }
         }
@@ -254,14 +360,8 @@ fun BizPayApp(context: Context, isViewer: Boolean) {
                 initial = editing,
                 onDismiss = { showForm = false },
                 onSave = { tx ->
-                    val list = if (editing == null) {
-                        records + tx
-                    } else {
-                        records.map {
-                            if (it.id == tx.id) tx else it
-                        }
-                    }
-
+                    val list = if (editing == null) records + tx
+                    else records.map { if (it.id == tx.id) tx else it }
                     update(list)
                     showForm = false
                 }
@@ -273,27 +373,15 @@ fun BizPayApp(context: Context, isViewer: Boolean) {
                 AlertDialog(
                     onDismissRequest = { deleting = null },
                     title = { Text("Delete transaction?") },
-                    text = {
-                        Text("Are you sure you want to delete this record?")
-                    },
+                    text = { Text("Are you sure you want to delete this record?") },
                     confirmButton = {
-                        TextButton(
-                            onClick = {
-                                update(records.filterNot {
-                                    it.id == tx.id
-                                })
-                                deleting = null
-                            }
-                        ) {
-                            Text("Delete", color = Red)
-                        }
+                        TextButton(onClick = {
+                            update(records.filterNot { it.id == tx.id })
+                            deleting = null
+                        }) { Text("Delete", color = Red) }
                     },
                     dismissButton = {
-                        TextButton(onClick = {
-                            deleting = null
-                        }) {
-                            Text("Cancel")
-                        }
+                        TextButton(onClick = { deleting = null }) { Text("Cancel") }
                     }
                 )
             }
@@ -302,244 +390,94 @@ fun BizPayApp(context: Context, isViewer: Boolean) {
 }
 
 @Composable
-private fun Header(isViewer: Boolean) {
+private fun Header(isViewer: Boolean, status: String) {
     Row(
-        Modifier.fillMaxWidth()
-            .background(Navy)
-            .padding(horizontal = 20.dp, vertical = 20.dp),
+        Modifier.fillMaxWidth().background(Navy)
+            .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            Icons.Default.AccountBalanceWallet,
-            null,
-            tint = Color.White,
-            modifier = Modifier.size(38.dp)
-        )
-
+        Icon(Icons.Default.AccountBalanceWallet, null, tint = Color.White, modifier = Modifier.size(36.dp))
         Spacer(Modifier.width(12.dp))
-
         Column(Modifier.weight(1f)) {
-            Text(
-                if (isViewer) "BizPay Viewer" else "BizPay Manager",
-                color = Color.White,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold
-            )
-
-            Text(
-                if (isViewer) "View Only Mode"
-                else "Payment Management",
-                color = Color(0xFFD5E2F4),
-                fontSize = 12.sp
-            )
+            Text(if (isViewer) "BizPay Viewer" else "BizPay Manager",
+                color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+            Text(if (isViewer) "View Only Mode" else "Payment Management",
+                color = Color(0xFFD5E2F4), fontSize = 12.sp)
+            Text(status, color = Color(0xFFB9D8FF), fontSize = 10.sp, maxLines = 1)
         }
-
-        Icon(
-            if (isViewer) Icons.Default.Visibility
-            else Icons.Default.Shield,
-            null,
-            tint = Color.White
-        )
+        Icon(if (isViewer) Icons.Default.Visibility else Icons.Default.Shield,
+            null, tint = Color.White)
     }
 }
 
 @Composable
 private fun HomeScreen(
-    records: List<Tx>,
-    income: Double,
-    outgoing: Double,
-    net: Double,
-    viewAll: () -> Unit
+    records: List<Tx>, income: Double, outgoing: Double, net: Double, viewAll: () -> Unit
 ) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                SummaryCard(
-                    "Total Income",
-                    income,
-                    Green,
-                    Modifier.weight(1f)
-                )
-
-                SummaryCard(
-                    "Total Outgoing",
-                    outgoing,
-                    Red,
-                    Modifier.weight(1f)
-                )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SummaryCard("Total Income", income, Green, Modifier.weight(1f))
+                SummaryCard("Total Outgoing", outgoing, Red, Modifier.weight(1f))
             }
         }
-
+        item { SummaryCard("Net Inflow", net, Blue, Modifier.fillMaxWidth()) }
+        item { ChartCard(records, "Monthly Overview") }
         item {
-            SummaryCard(
-                "Net Inflow",
-                net,
-                Blue,
-                Modifier.fillMaxWidth()
-            )
-        }
-
-        item {
-            ChartCard(records, "Monthly Overview")
-        }
-
-        item {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "Recent Transactions",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Navy,
-                    modifier = Modifier.weight(1f)
-                )
-
-                TextButton(onClick = viewAll) {
-                    Text("View All")
-                }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Recent Transactions", fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                    color = Navy, modifier = Modifier.weight(1f))
+                TextButton(onClick = viewAll) { Text("View All") }
             }
         }
-
-        if (records.isEmpty()) {
-            item {
-                EmptyState("No transactions available")
-            }
-        } else {
-            items(records.take(6), key = { it.id }) {
-                TransactionRow(it, {}, {}, true)
-            }
-        }
+        if (records.isEmpty()) item { EmptyState("No transactions available") }
+        else items(records.take(6), key = { it.id }) { TransactionRow(it, {}, {}, true) }
     }
 }
 
 @Composable
-private fun SummaryCard(
-    title: String,
-    amount: Double,
-    color: Color,
-    modifier: Modifier = Modifier
-) {
-    Card(
-        modifier = modifier,
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = Color.White
-        ),
-        elevation = CardDefaults.cardElevation(2.dp)
-    ) {
+private fun SummaryCard(title: String, amount: Double, color: Color, modifier: Modifier = Modifier) {
+    Card(modifier = modifier, shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(2.dp)) {
         Column(Modifier.padding(15.dp)) {
-            Text(
-                title,
-                color = Color.DarkGray,
-                fontSize = 12.sp
-            )
-
+            Text(title, color = Color.DarkGray, fontSize = 12.sp)
             Spacer(Modifier.height(8.dp))
-
-            Text(
-                money(amount),
-                color = color,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold
-            )
+            Text(money(amount), color = color, fontSize = 17.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
 
 @Composable
-private fun ChartCard(
-    records: List<Tx>,
-    title: String
-) {
-    val month = SimpleDateFormat(
-        "yyyy-MM", Locale.US
-    ).format(Date())
-
-    val selected = records.filter {
-        it.date.startsWith(month)
-    }
-
-    val ins = selected.filter {
-        it.type == "IN"
-    }.sumOf { it.amount }
-
-    val outs = selected.filter {
-        it.type == "OUT"
-    }.sumOf { it.amount }
-
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = Color.White
-        )
-    ) {
+private fun ChartCard(records: List<Tx>, title: String) {
+    val month = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
+    val selected = records.filter { it.date.startsWith(month) }
+    val ins = selected.filter { it.type == "IN" }.sumOf { it.amount }
+    val outs = selected.filter { it.type == "OUT" }.sumOf { it.amount }
+    Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
         Column(Modifier.padding(16.dp)) {
-            Text(
-                title,
-                fontSize = 18.sp,
-                color = Navy,
-                fontWeight = FontWeight.Bold
-            )
-
+            Text(title, fontSize = 18.sp, color = Navy, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
-
             Row(verticalAlignment = Alignment.CenterVertically) {
                 LegendDot(Blue, "Income")
                 Spacer(Modifier.width(18.dp))
                 LegendDot(Red, "Outgoing")
             }
-
             Spacer(Modifier.height(12.dp))
-
-            Canvas(
-                Modifier.fillMaxWidth().height(130.dp)
-            ) {
+            Canvas(Modifier.fillMaxWidth().height(130.dp)) {
                 val max = maxOf(ins, outs, 1.0).toFloat()
                 val base = size.height - 8.dp.toPx()
                 val barWidth = size.width / 5f
-
-                val incomeHeight =
-                    (ins.toFloat() / max) *
-                        (size.height - 20.dp.toPx())
-
-                val outHeight =
-                    (outs.toFloat() / max) *
-                        (size.height - 20.dp.toPx())
-
-                drawRect(
-                    Blue,
-                    androidx.compose.ui.geometry.Offset(
-                        barWidth, base - incomeHeight
-                    ),
-                    androidx.compose.ui.geometry.Size(
-                        barWidth, incomeHeight
-                    )
-                )
-
-                drawRect(
-                    Red,
-                    androidx.compose.ui.geometry.Offset(
-                        barWidth * 2.2f, base - outHeight
-                    ),
-                    androidx.compose.ui.geometry.Size(
-                        barWidth, outHeight
-                    )
-                )
+                val maxHeight = size.height - 20.dp.toPx()
+                val h1 = (ins.toFloat() / max) * maxHeight
+                val h2 = (outs.toFloat() / max) * maxHeight
+                drawRect(Blue, androidx.compose.ui.geometry.Offset(barWidth, base - h1),
+                    androidx.compose.ui.geometry.Size(barWidth, h1))
+                drawRect(Red, androidx.compose.ui.geometry.Offset(barWidth * 2.2f, base - h2),
+                    androidx.compose.ui.geometry.Size(barWidth, h2))
             }
-
-            Text(
-                "Income: ${money(ins)}     Outgoing: ${money(outs)}",
-                color = Color.Gray,
-                fontSize = 12.sp
-            )
+            Text("Income: ${money(ins)}     Outgoing: ${money(outs)}", color = Color.Gray, fontSize = 12.sp)
         }
     }
 }
@@ -547,212 +485,73 @@ private fun ChartCard(
 @Composable
 private fun LegendDot(color: Color, text: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier.size(9.dp)
-                .background(color, RoundedCornerShape(50))
-        )
-
+        Box(Modifier.size(9.dp).background(color, RoundedCornerShape(50)))
         Spacer(Modifier.width(5.dp))
-
-        Text(
-            text,
-            fontSize = 12.sp,
-            color = Color.DarkGray
-        )
+        Text(text, fontSize = 12.sp, color = Color.DarkGray)
     }
 }
 
 @Composable
 private fun TransactionsScreen(
-    records: List<Tx>,
-    channel: String,
-    start: String,
-    end: String,
-    isViewer: Boolean,
-    onChannel: (String) -> Unit,
-    onStart: (String) -> Unit,
-    onEnd: (String) -> Unit,
-    onEdit: (Tx) -> Unit,
-    onDelete: (Tx) -> Unit
+    records: List<Tx>, channel: String, start: String, end: String, isViewer: Boolean,
+    onChannel: (String) -> Unit, onStart: (String) -> Unit, onEnd: (String) -> Unit,
+    onEdit: (Tx) -> Unit, onDelete: (Tx) -> Unit
 ) {
     val filtered = records.filter {
         (channel == "ALL" || it.channel == channel) &&
             (start.isBlank() || it.date.take(10) >= start) &&
             (end.isBlank() || it.date.take(10) <= end)
     }
-
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { Text("Transactions", color = Navy, fontSize = 22.sp, fontWeight = FontWeight.Bold) }
         item {
-            Text(
-                "Transactions",
-                color = Navy,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold
-            )
+            OutlinedTextField(start, onStart, label = { Text("Start date (YYYY-MM-DD)") },
+                modifier = Modifier.fillMaxWidth(), singleLine = true)
         }
-
         item {
-            OutlinedTextField(
-                value = start,
-                onValueChange = onStart,
-                label = { Text("Start date (YYYY-MM-DD)") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
-            )
+            OutlinedTextField(end, onEnd, label = { Text("End date (YYYY-MM-DD)") },
+                modifier = Modifier.fillMaxWidth(), singleLine = true)
         }
-
         item {
-            OutlinedTextField(
-                value = end,
-                onValueChange = onEnd,
-                label = { Text("End date (YYYY-MM-DD)") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
-            )
-        }
-
-        item {
-            var expanded by remember {
-                mutableStateOf(false)
-            }
-
-            ExposedDropdownMenuBox(
-                expanded = expanded,
-                onExpandedChange = { expanded = it }
-            ) {
-                OutlinedTextField(
-                    value = channel,
-                    onValueChange = {},
-                    readOnly = true,
-                    label = { Text("Payment channel") },
-                    trailingIcon = {
-                        ExposedDropdownMenuDefaults.TrailingIcon(expanded)
-                    },
-                    modifier = Modifier.menuAnchor().fillMaxWidth()
-                )
-
-                ExposedDropdownMenu(
-                    expanded = expanded,
-                    onDismissRequest = {
-                        expanded = false
-                    }
-                ) {
+            var expanded by remember { mutableStateOf(false) }
+            ExposedDropdownMenuBox(expanded, { expanded = it }) {
+                OutlinedTextField(channel, {}, readOnly = true, label = { Text("Payment channel") },
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
+                    modifier = Modifier.menuAnchor().fillMaxWidth())
+                ExposedDropdownMenu(expanded, { expanded = false }) {
                     (listOf("ALL") + channels).forEach {
-                        DropdownMenuItem(
-                            text = { Text(it) },
-                            onClick = {
-                                onChannel(it)
-                                expanded = false
-                            }
-                        )
+                        DropdownMenuItem(text = { Text(it) }, onClick = { onChannel(it); expanded = false })
                     }
                 }
             }
         }
-
-        item {
-            Text(
-                "${filtered.size} transactions",
-                color = Color.Gray,
-                fontSize = 13.sp
-            )
-        }
-
-        if (filtered.isEmpty()) {
-            item {
-                EmptyState("No matching transactions")
-            }
-        } else {
-            items(filtered, key = { it.id }) {
-                TransactionRow(
-                    it,
-                    { onEdit(it) },
-                    { onDelete(it) },
-                    isViewer
-                )
-            }
+        item { Text("${filtered.size} transactions", color = Color.Gray, fontSize = 13.sp) }
+        if (filtered.isEmpty()) item { EmptyState("No matching transactions") }
+        else items(filtered, key = { it.id }) {
+            TransactionRow(it, { onEdit(it) }, { onDelete(it) }, isViewer)
         }
     }
 }
 
 @Composable
-private fun TransactionRow(
-    tx: Tx,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit,
-    readOnly: Boolean
-) {
-    Card(
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = Color.White
-        )
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                if (tx.type == "IN") Icons.Default.ArrowDownward
-                else Icons.Default.ArrowUpward,
-                null,
-                tint = if (tx.type == "IN") Green else Red,
-                modifier = Modifier.size(28.dp)
-            )
-
+private fun TransactionRow(tx: Tx, onEdit: () -> Unit, onDelete: () -> Unit, readOnly: Boolean) {
+    Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(if (tx.type == "IN") Icons.Default.ArrowDownward else Icons.Default.ArrowUpward,
+                null, tint = if (tx.type == "IN") Green else Red, modifier = Modifier.size(28.dp))
             Spacer(Modifier.width(10.dp))
-
             Column(Modifier.weight(1f)) {
-                Text(
-                    tx.channel,
-                    color = Navy,
-                    fontWeight = FontWeight.Bold
-                )
-
-                Text(
-                    tx.note.ifBlank { tx.type },
-                    color = Color.Gray,
-                    fontSize = 12.sp
-                )
-
-                Text(
-                    tx.date,
-                    color = Color.Gray,
-                    fontSize = 11.sp
-                )
+                Text(tx.channel, color = Navy, fontWeight = FontWeight.Bold)
+                Text(tx.note.ifBlank { tx.type }, color = Color.Gray, fontSize = 12.sp)
+                Text(tx.date, color = Color.Gray, fontSize = 11.sp)
             }
-
             Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    (if (tx.type == "IN") "+ " else "- ") +
-                        money(tx.amount),
-                    color = if (tx.type == "IN") Green else Red,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp
-                )
-
-                if (!readOnly) {
-                    Row {
-                        IconButton(onClick = onEdit) {
-                            Icon(
-                                Icons.Default.Edit,
-                                "Edit",
-                                tint = Blue
-                            )
-                        }
-
-                        IconButton(onClick = onDelete) {
-                            Icon(
-                                Icons.Default.Delete,
-                                "Delete",
-                                tint = Red
-                            )
-                        }
-                    }
+                Text((if (tx.type == "IN") "+ " else "- ") + money(tx.amount),
+                    color = if (tx.type == "IN") Green else Red, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                if (!readOnly) Row {
+                    IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, "Edit", tint = Blue) }
+                    IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, "Delete", tint = Red) }
                 }
             }
         }
@@ -760,383 +559,163 @@ private fun TransactionRow(
 }
 
 @Composable
-private fun TransactionDialog(
-    initial: Tx?,
-    onDismiss: () -> Unit,
-    onSave: (Tx) -> Unit
-) {
-    var type by remember(initial?.id) {
-        mutableStateOf(initial?.type ?: "IN")
-    }
-
-    var channel by remember(initial?.id) {
-        mutableStateOf(initial?.channel ?: channels.first())
-    }
-
-    var date by remember(initial?.id) {
-        mutableStateOf(initial?.date ?: today())
-    }
-
-    var amount by remember(initial?.id) {
-        mutableStateOf(initial?.amount?.toString() ?: "")
-    }
-
-    var note by remember(initial?.id) {
-        mutableStateOf(initial?.note ?: "")
-    }
-
-    var error by remember {
-        mutableStateOf("")
-    }
-
+private fun TransactionDialog(initial: Tx?, onDismiss: () -> Unit, onSave: (Tx) -> Unit) {
+    var type by remember(initial?.id) { mutableStateOf(initial?.type ?: "IN") }
+    var channel by remember(initial?.id) { mutableStateOf(initial?.channel ?: channels.first()) }
+    var date by remember(initial?.id) { mutableStateOf(initial?.date ?: today()) }
+    var amount by remember(initial?.id) { mutableStateOf(initial?.amount?.toString() ?: "") }
+    var note by remember(initial?.id) { mutableStateOf(initial?.note ?: "") }
+    var error by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-
-        title = {
-            Text(
-                if (initial == null) "New Transaction"
-                else "Edit Transaction"
-            )
-        },
-
+        title = { Text(if (initial == null) "New Transaction" else "Edit Transaction") },
         text = {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = type == "IN",
-                        onClick = { type = "IN" },
-                        label = { Text("IN") }
-                    )
-
-                    FilterChip(
-                        selected = type == "OUT",
-                        onClick = { type = "OUT" },
-                        label = { Text("OUT") }
-                    )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(type == "IN", { type = "IN" }, label = { Text("IN") })
+                    FilterChip(type == "OUT", { type = "OUT" }, label = { Text("OUT") })
                 }
-
-                var expanded by remember {
-                    mutableStateOf(false)
-                }
-
-                ExposedDropdownMenuBox(
-                    expanded = expanded,
-                    onExpandedChange = { expanded = it }
-                ) {
-                    OutlinedTextField(
-                        value = channel,
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("Channel") },
-                        trailingIcon = {
-                            ExposedDropdownMenuDefaults.TrailingIcon(expanded)
-                        },
-                        modifier = Modifier.menuAnchor().fillMaxWidth()
-                    )
-
-                    ExposedDropdownMenu(
-                        expanded = expanded,
-                        onDismissRequest = {
-                            expanded = false
-                        }
-                    ) {
-                        channels.forEach {
-                            DropdownMenuItem(
-                                text = { Text(it) },
-                                onClick = {
-                                    channel = it
-                                    expanded = false
-                                }
-                            )
-                        }
+                var expanded by remember { mutableStateOf(false) }
+                ExposedDropdownMenuBox(expanded, { expanded = it }) {
+                    OutlinedTextField(channel, {}, readOnly = true, label = { Text("Channel") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
+                        modifier = Modifier.menuAnchor().fillMaxWidth())
+                    ExposedDropdownMenu(expanded, { expanded = false }) {
+                        channels.forEach { DropdownMenuItem(text = { Text(it) },
+                            onClick = { channel = it; expanded = false }) }
                     }
                 }
-
-                OutlinedTextField(
-                    value = date,
-                    onValueChange = { date = it },
-                    label = { Text("Date (YYYY-MM-DD HH:mm)") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedTextField(
-                    value = amount,
-                    onValueChange = { amount = it },
-                    label = { Text("Amount (RM)") },
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Decimal
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = { note = it },
-                    label = {
-                        Text(
-                            if (type == "IN") "Note (optional)"
-                            else "Purpose (required)"
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                if (error.isNotBlank()) {
-                    Text(
-                        error,
-                        color = Red,
-                        fontSize = 12.sp
-                    )
-                }
+                OutlinedTextField(date, { date = it }, label = { Text("Date (YYYY-MM-DD HH:mm)") },
+                    modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(amount, { amount = it }, label = { Text("Amount (RM)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(note, { note = it },
+                    label = { Text(if (type == "IN") "Note (optional)" else "Purpose (required)") },
+                    modifier = Modifier.fillMaxWidth())
+                if (error.isNotBlank()) Text(error, color = Red, fontSize = 12.sp)
             }
         },
-
         confirmButton = {
-            TextButton(
-                onClick = {
-                    val value = amount.toDoubleOrNull()
-
-                    when {
-                        value == null || value <= 0 ->
-                            error = "Enter a valid amount"
-
-                        date.length < 10 ->
-                            error = "Enter a valid date"
-
-                        type == "OUT" && note.isBlank() ->
-                            error = "Purpose is required"
-
-                        else -> onSave(
-                            Tx(
-                                initial?.id ?: System.currentTimeMillis(),
-                                type,
-                                channel,
-                                date,
-                                value,
-                                note.trim()
-                            )
-                        )
-                    }
+            TextButton(onClick = {
+                val value = amount.toDoubleOrNull()
+                when {
+                    value == null || value <= 0 -> error = "Enter a valid amount"
+                    date.length < 10 -> error = "Enter a valid date"
+                    type == "OUT" && note.isBlank() -> error = "Purpose is required"
+                    else -> onSave(Tx(initial?.id ?: System.currentTimeMillis(),
+                        type, channel, date, value, note.trim()))
                 }
-            ) {
-                Text("Save")
-            }
+            }) { Text("Save") }
         },
-
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
-        }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
 
 @Composable
-private fun ReportsScreen(
-    records: List<Tx>,
-    period: String,
-    onPeriod: (String) -> Unit
-) {
+private fun ReportsScreen(records: List<Tx>, period: String, onPeriod: (String) -> Unit) {
     val now = Calendar.getInstance()
-
     val year = now.get(Calendar.YEAR)
     val month = now.get(Calendar.MONTH)
-    val day = now.get(Calendar.DAY_OF_MONTH)
-
     val selected = records.filter { tx ->
         try {
-            val date = SimpleDateFormat(
-                "yyyy-MM-dd HH:mm",
-                Locale.US
-            ).parse(tx.date) ?: return@filter false
-
-            val item = Calendar.getInstance().apply {
-                time = date
-            }
-
+            val parsed = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).parse(tx.date)
+                ?: return@filter false
+            val item = Calendar.getInstance().apply { time = parsed }
             when (period) {
-                "Daily" ->
-                    item.get(Calendar.YEAR) == year &&
-                        item.get(Calendar.DAY_OF_YEAR) ==
-                        now.get(Calendar.DAY_OF_YEAR)
-
+                "Daily" -> item.get(Calendar.YEAR) == year &&
+                    item.get(Calendar.DAY_OF_YEAR) == now.get(Calendar.DAY_OF_YEAR)
                 "Weekly" -> {
-                    val start = now.clone() as Calendar
-                    start.set(Calendar.DAY_OF_WEEK, start.firstDayOfWeek)
-                    start.set(Calendar.HOUR_OF_DAY, 0)
-                    start.set(Calendar.MINUTE, 0)
-                    start.set(Calendar.SECOND, 0)
-                    start.set(Calendar.MILLISECOND, 0)
-
-                    val end = start.clone() as Calendar
-                    end.add(Calendar.DAY_OF_YEAR, 7)
-
-                    date >= start.time && date < end.time
+                    val start = (now.clone() as Calendar).apply {
+                        set(Calendar.DAY_OF_WEEK, firstDayOfWeek)
+                        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
+                        set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+                    }
+                    val end = (start.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 7) }
+                    parsed >= start.time && parsed < end.time
                 }
-
-                "Yearly" ->
-                    item.get(Calendar.YEAR) == year
-
-                else ->
-                    item.get(Calendar.YEAR) == year &&
-                        item.get(Calendar.MONTH) == month
+                "Yearly" -> item.get(Calendar.YEAR) == year
+                else -> item.get(Calendar.YEAR) == year && item.get(Calendar.MONTH) == month
             }
-        } catch (_: Exception) {
-            false
-        }
+        } catch (_: Exception) { false }
     }
-
-    val ins = selected.filter {
-        it.type == "IN"
-    }.sumOf { it.amount }
-
-    val outs = selected.filter {
-        it.type == "OUT"
-    }.sumOf { it.amount }
-
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    val ins = selected.filter { it.type == "IN" }.sumOf { it.amount }
+    val outs = selected.filter { it.type == "OUT" }.sumOf { it.amount }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { Text("Reports", color = Navy, fontSize = 22.sp, fontWeight = FontWeight.Bold) }
         item {
-            Text(
-                "Reports",
-                color = Navy,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold
-            )
-        }
-
-        item {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                listOf(
-                    "Daily", "Weekly", "Monthly", "Yearly"
-                ).forEach {
-                    FilterChip(
-                        selected = period == it,
-                        onClick = { onPeriod(it) },
-                        label = { Text(it, fontSize = 11.sp) }
-                    )
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf("Daily", "Weekly", "Monthly", "Yearly").forEach {
+                    FilterChip(period == it, { onPeriod(it) }, label = { Text(it, fontSize = 11.sp) })
                 }
             }
         }
-
-        item {
-            SummaryCard(
-                "Total Income",
-                ins,
-                Green,
-                Modifier.fillMaxWidth()
-            )
-        }
-
-        item {
-            SummaryCard(
-                "Total Outgoing",
-                outs,
-                Red,
-                Modifier.fillMaxWidth()
-            )
-        }
-
-        item {
-            SummaryCard(
-                "Net Inflow",
-                ins - outs,
-                Blue,
-                Modifier.fillMaxWidth()
-            )
-        }
-
-        item {
-            ChartCard(selected, "$period Overview")
-        }
-
-        item {
-            Text(
-                "Transactions: ${selected.size}",
-                color = Navy,
-                fontWeight = FontWeight.Bold
-            )
-        }
+        item { SummaryCard("Total Income", ins, Green, Modifier.fillMaxWidth()) }
+        item { SummaryCard("Total Outgoing", outs, Red, Modifier.fillMaxWidth()) }
+        item { SummaryCard("Net Inflow", ins - outs, Blue, Modifier.fillMaxWidth()) }
+        item { ChartCard(selected, "$period Overview") }
+        item { Text("Transactions: ${selected.size}", color = Navy, fontWeight = FontWeight.Bold) }
     }
 }
 
 @Composable
-private fun SettingsScreen(isViewer: Boolean) {
-    Column(
-        Modifier.fillMaxSize().padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text(
-            "Settings",
-            color = Navy,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold
-        )
-
-        Card(
-            shape = RoundedCornerShape(14.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = Color.White
-            )
-        ) {
-            Column(Modifier.padding(18.dp)) {
-                Text(
-                    if (isViewer) "BizPay Viewer"
-                    else "BizPay Manager",
-                    color = Navy,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp
-                )
-
-                Spacer(Modifier.height(8.dp))
-
-                Text(
-                    if (isViewer) "View-only edition"
-                    else "Main management edition",
-                    color = Color.Gray
-                )
+private fun SettingsScreen(
+    isViewer: Boolean,
+    familyCode: String,
+    syncStatus: String,
+    onCreateCode: () -> Unit,
+    onJoin: (String) -> Unit
+) {
+    var inputCode by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize().padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Settings", color = Navy, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Card(shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White)) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (isViewer) "BizPay Viewer" else "BizPay Manager",
+                    color = Navy, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text(if (isViewer) "View-only edition" else "Main management edition",
+                    color = Color.Gray)
+                Text("Sync status: $syncStatus", color = Blue, fontSize = 12.sp)
             }
         }
-
         if (isViewer) {
-            Text(
-                "Viewer mode: editing and deleting are disabled.",
-                color = Blue
+            Text("Connect to your Manager", color = Navy, fontWeight = FontWeight.Bold)
+            OutlinedTextField(
+                value = inputCode, onValueChange = { inputCode = it.filter(Char::isDigit).take(6) },
+                label = { Text("Enter 6-digit pairing code") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true, modifier = Modifier.fillMaxWidth()
             )
-
-            Text(
-                "Account pairing and cloud sync will be added in the next stage.",
-                color = Color.Gray
-            )
+            Button(onClick = { onJoin(inputCode) }, modifier = Modifier.fillMaxWidth()) {
+                Text("Connect")
+            }
+            if (familyCode.isNotBlank()) Text("Connected code: $familyCode", color = Green)
+            Text("Viewer can view records only. Editing and deleting are disabled.",
+                color = Color.Gray, fontSize = 13.sp)
         } else {
-            Text(
-                "You can add, edit and delete transactions.",
-                color = Color.Gray
-            )
-
-            Text(
-                "Cloud connection will be configured in the next stage.",
-                color = Color.Gray
-            )
+            Text("Connect your Viewer phone", color = Navy, fontWeight = FontWeight.Bold)
+            if (familyCode.isBlank()) {
+                Button(onClick = onCreateCode, modifier = Modifier.fillMaxWidth()) {
+                    Text("Create 6-digit Pairing Code")
+                }
+            } else {
+                Text("Your pairing code", color = Color.Gray)
+                Text(familyCode, color = Blue, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+                Text("Enter this code in BizPay Viewer on the other phone.",
+                    color = Color.Gray, fontSize = 13.sp)
+            }
+            Text("Manager can add, edit and delete transactions.",
+                color = Color.Gray, fontSize = 13.sp)
         }
     }
 }
 
 @Composable
 private fun EmptyState(text: String) {
-    Box(
-        Modifier.fillMaxWidth().padding(30.dp),
-        contentAlignment = Alignment.Center
-    ) {
+    Box(Modifier.fillMaxWidth().padding(30.dp), contentAlignment = Alignment.Center) {
         Text(text, color = Color.Gray)
     }
 }
