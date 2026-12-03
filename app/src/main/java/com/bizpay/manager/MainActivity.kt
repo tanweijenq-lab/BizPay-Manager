@@ -463,11 +463,15 @@ fun BizPayApp(context: Context, isViewer: Boolean) {
                     )
                     2 -> ReportsScreen(records, period) { period = it }
                     3 -> SettingsScreen(
-                        isViewer = isViewer,
-                        familyCode = familyCode,
-                        syncStatus = syncStatus,
-                        onCreateCode = { createFamily() },
-                        onJoin = { joinFamily(it) }
+    isViewer = isViewer,
+    familyCode = familyCode,
+    syncStatus = syncStatus,
+    onCreateCode = { createFamily() },
+    onJoin = { joinFamily(it) },
+    onDisconnect = { disconnectViewer() },
+    onReleaseViewer = { releaseViewer() },
+    onResetCode = { resetPairingCode() }
+)
                     )
                 }
             }
