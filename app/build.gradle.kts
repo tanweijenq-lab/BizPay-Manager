@@ -1,3 +1,4 @@
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -12,12 +13,31 @@ android {
         applicationId = "com.bizpay.manager"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "2.0"
+    }
+
+    flavorDimensions += "edition"
+
+    productFlavors {
+        create("main") {
+            dimension = "edition"
+            applicationId = "com.bizpay.manager"
+            buildConfigField("boolean", "IS_VIEWER", "false")
+            resValue("string", "app_name", "BizPay Manager")
+        }
+
+        create("viewer") {
+            dimension = "edition"
+            applicationId = "com.bizpay.manager.viewer2"
+            buildConfigField("boolean", "IS_VIEWER", "true")
+            resValue("string", "app_name", "BizPay Viewer")
+        }
     }
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {
